@@ -92,8 +92,15 @@ The default is 30 minutes. The time is saved for every session: other open sessi
 ### When it does not close / Ne zaman kapatmaz
 
 - While a turn is running. / Bir tur çalışırken.
-- While the session has background tasks or scheduled wakeups. / Arka plan görevi ya da zamanlanmış uyandırma varken.
+- While the session has a subagent, monitor or workflow in the background, or a scheduled wakeup. / Arka planda subagent, monitor ya da workflow varken, ya da zamanlanmış uyandırma varken.
+- While a background shell command is still working. / Arka plandaki bir kabuk komutu hâlâ çalışırken.
 - In sessions the desktop app did not start (a terminal session would simply be gone). / Masaüstü uygulamasının başlatmadığı oturumlarda.
+
+### Background commands / Arka plan komutları
+
+A session often leaves a dev server or a watcher running in the background (`expo start`, `npm run dev` …). Such a command no longer keeps the session open for ever: once the session **and** its background commands have been quiet for the idle time, the commands are stopped and the session is closed. "Quiet" means the session's child processes used less than one CPU-second between two one-minute checks; an idle dev server uses about a tenth of that, a build several seconds. On Windows this cannot be measured, so there a background command keeps the session open.
+
+Oturumlar çoğu zaman arka planda bir dev sunucusu ya da izleyici bırakır (`expo start`, `npm run dev` …). Böyle bir komut artık oturumu sonsuza kadar açık tutmaz: oturum **ve** arka plan komutları boşta kalma süresi boyunca sessiz kalınca komutlar durdurulur ve oturum kapatılır. "Sessiz", oturumun alt süreçlerinin birer dakikalık iki kontrol arasında bir CPU-saniyeden az harcaması demektir; boştaki bir dev sunucusu bunun onda biri kadar, bir derleme ise saniyelerce harcar. Windows'ta bu ölçülemediği için orada arka plan komutu oturumu açık tutar.
 
 ### Good to know / Bilmekte fayda var
 

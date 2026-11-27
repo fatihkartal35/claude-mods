@@ -16,7 +16,12 @@ const ran = (stdout: string) => ({
 
 // Stands for the host: the session's pid, how it was started, and a record of
 // every command the mod ran to close it.
-const world = (on: On, variables: Readonly<Record<string, string>>) => {
+const world = (
+  on: On,
+  variables: Readonly<Record<string, string>>,
+  // The CPU time, in seconds, the session's one child process has used.
+  childCpu: () => number = () => 0,
+) => {
   const kills: string[] = []
 
   mock.env(on, variables)
@@ -30,6 +35,13 @@ const world = (on: On, variables: Readonly<Record<string, string>>) => {
   on('turn.complete', (_, e) => ({ text: e.answer }))
   on('process.hookEnv', () => ({ value: { CLAUDE_PID: '4242' } }))
   on('process.run', (_, e) => {
+    if (e.argv[0] === '/bin/ps') {
+      const used = childCpu()
+      const time = `${Math.floor(used / 60)}:${(used % 60).toFixed(2)}`
+
+      return { value: ran(`    1     0   9:59.00\n 4242     1   0:05.00\n 5000  4242   ${time}\n`) }
+    }
+
     kills.push(e.argv.join(' '))
 
     return { value: ran('') }
@@ -188,7 +200,7 @@ test('background work reported at a stop survives a reload', async ($, on) => {
   await $.classic.Stop({
     stop_hook_active: false,
     background_tasks: [
-      { id: 'b1', type: 'shell', status: 'running', description: 'dev server' },
+      { id: 'b1', type: 'subagent', status: 'running', description: 'review' },
     ],
   })
   // A reload runs session.start again with the module's variables new.
@@ -199,4 +211,38 @@ test('background work reported at a stop survives a reload', async ($, on) => {
   await $.classic.Stop({ stop_hook_active: false, background_tasks: [] })
   await clock.advance(31 * MINUTE)
   expect(kills).toEqual(['/bin/kill -TERM 4242'])
+})
+
+const DEV_SERVER = {
+  id: 'b1',
+  type: 'shell',
+  status: 'running',
+  description: 'dev server',
+  command: 'npm run start',
+} as const
+
+test('a quiet background command is closed with the session', async ($, on) => {
+  const clock = mock.clock(on)
+  const kills = world(on, DESKTOP, () => 61.5)
+
+  on('classic.Stop', () => ({}))
+  await $.session.start(START)
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: [DEV_SERVER] })
+  await clock.advance(29 * MINUTE)
+  expect(kills).toEqual([])
+
+  await clock.advance(3 * MINUTE)
+  expect(kills).toEqual(['/bin/kill -TERM 5000', '/bin/kill -TERM 4242'])
+})
+
+test('a working background command keeps the session open', async ($, on) => {
+  const clock = mock.clock(on)
+  let used = 10
+  const kills = world(on, DESKTOP, () => (used += 8))
+
+  on('classic.Stop', () => ({}))
+  await $.session.start(START)
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: [DEV_SERVER] })
+  await clock.advance(120 * MINUTE)
+  expect(kills).toEqual([])
 })

@@ -16,17 +16,34 @@ const MINUTES_KEY = 'idleMinutes'
 // would simply be gone.
 const DESKTOP_ENTRYPOINT = 'claude-desktop'
 
+// A background shell command counts as working while the session's child
+// processes use more CPU than this between two checks. An idle dev server
+// uses about a tenth of a second a minute, a build several seconds.
+const QUIET_CPU_SECONDS = 1
+
 type Host = { pid: string; isDesktop: boolean; isWindows: boolean }
+type Tree = { pids: string[]; cpuSeconds: number }
 
 // Kept in the session's state so a reload of the mod does not forget it.
 const PENDING_WORK = { plugin: 'idle-close', key: 'pendingWork' } as const
+const PENDING_COMMANDS = {
+  plugin: 'idle-close',
+  key: 'pendingCommands',
+} as const
 
 // One session per process, so the module's own variables are the session's.
 const openTurns = new Set<string>()
 let idleMinutes = DEFAULT_IDLE_MINUTES
 let lastActivityAt: number | undefined
-// Background tasks and scheduled wakeups the session reported at its last stop.
+// What the session reported at its last stop. Work that must not be cut off:
+// subagents, monitors, workflows and scheduled wakeups.
 let pendingWork = 0
+// Background shell commands (a dev server, a watcher): the session closes over
+// these once they have been quiet for the idle time too.
+let pendingCommands = 0
+// The CPU time the session's child processes had used at the last check.
+let lastTreeCpu: number | undefined
+let tree: Tree | undefined
 let isClosing = false
 let host: Host | undefined
 let timer: Timer | undefined
@@ -62,21 +79,92 @@ async function recallMinutes($: EngineInterface): Promise<void> {
 async function recallPendingWork($: EngineInterface): Promise<void> {
   try {
     pendingWork = (await $.state.get(PENDING_WORK)).value ?? 0
+    pendingCommands = (await $.state.get(PENDING_COMMANDS)).value ?? 0
   } catch {
     pendingWork = 0
+    pendingCommands = 0
   }
 }
 
 async function notePendingWork(
   $: EngineInterface,
-  count: number,
+  work: number,
+  commands: number,
 ): Promise<void> {
-  pendingWork = count
+  pendingWork = work
+  pendingCommands = commands
+  lastTreeCpu = undefined
 
   try {
-    await $.state.set(PENDING_WORK, count)
+    await $.state.set(PENDING_WORK, work)
+    await $.state.set(PENDING_COMMANDS, commands)
   } catch {
-    // The module's own copy still holds until a reload.
+    // The module's own copies still hold until a reload.
+  }
+}
+
+// `ps` prints CPU time as [days-][hours:]minutes:seconds.
+function cpuSeconds(time: string): number {
+  const [days, clock] = time.includes('-') ? time.split('-') : ['0', time]
+  const folded = (clock ?? '')
+    .split(':')
+    .reduce((total, part) => total * 60 + Number(part), 0)
+
+  return Number(days) * 86_400 + folded
+}
+
+// The session's child processes, all the way down, and the CPU time they have
+// used; nothing where the process table cannot be read.
+async function readTree(
+  $: EngineInterface,
+  rootPid: string,
+): Promise<Tree | undefined> {
+  const listed = await $.process.run(['/bin/ps', '-axo', 'pid=,ppid=,time='])
+
+  if (listed.exitCode !== 0) return undefined
+
+  const children = new Map<string, string[]>()
+  const used = new Map<string, number>()
+
+  for (const line of listed.stdout.split('\n')) {
+    const [pid, parent, time] = line.trim().split(/\s+/)
+
+    if (pid === undefined || parent === undefined || time === undefined) continue
+
+    children.set(parent, [...(children.get(parent) ?? []), pid])
+    used.set(pid, cpuSeconds(time))
+  }
+
+  const pids: string[] = []
+  const waiting = [...(children.get(rootPid) ?? [])]
+
+  for (let pid = waiting.pop(); pid !== undefined; pid = waiting.pop()) {
+    pids.push(pid)
+    waiting.push(...(children.get(pid) ?? []))
+  }
+
+  const total = pids.reduce((sum, pid) => sum + (used.get(pid) ?? 0), 0)
+
+  return Number.isFinite(total) ? { pids, cpuSeconds: total } : undefined
+}
+
+// Counts background commands that are working as activity of the session.
+async function noteBackgroundWork(
+  $: EngineInterface,
+  rootPid: string,
+): Promise<void> {
+  tree = await readTree($, rootPid)
+
+  const before = lastTreeCpu
+
+  lastTreeCpu = tree?.cpuSeconds
+
+  if (
+    tree === undefined ||
+    before === undefined ||
+    tree.cpuSeconds - before > QUIET_CPU_SECONDS
+  ) {
+    await touch($)
   }
 }
 
@@ -115,6 +203,15 @@ async function check($: EngineInterface): Promise<void> {
   // Another session may have changed the time since the last check.
   await recallMinutes($)
 
+  if (pendingCommands > 0) {
+    host ??= await findHost($)
+
+    // Their work cannot be measured on Windows, so there they keep it open.
+    if (!host.isDesktop || host.isWindows) return
+
+    await noteBackgroundWork($, host.pid)
+  }
+
   if (!(await isIdleLongEnough($))) return
 
   host ??= await findHost($)
@@ -129,6 +226,12 @@ async function check($: EngineInterface): Promise<void> {
   if (!(await isIdleLongEnough($))) return
 
   isClosing = true
+
+  // Quiet background commands go first, so none is left behind as an orphan.
+  if (pendingCommands > 0 && tree !== undefined && tree.pids.length > 0) {
+    await $.process.run(['/bin/kill', '-TERM', ...tree.pids])
+  }
+
   const killed = await $.process.run(closeCommand(host))
 
   if (killed.exitCode !== 0) isClosing = false
@@ -164,7 +267,11 @@ async function describe($: EngineInterface): Promise<string> {
       ? 'Waiting: a turn is running'
       : pendingWork > 0
         ? `Waiting: ${pendingWork} background task(s) or scheduled wakeup(s)`
-        : `On: closes after ${idleMinutes} idle minutes`
+        : pendingCommands === 0
+          ? `On: closes after ${idleMinutes} idle minutes`
+          : host.isWindows
+            ? `Waiting: ${pendingCommands} background command(s)`
+            : `On: closes after ${idleMinutes} idle minutes, once its ${pendingCommands} background command(s) have been quiet that long too`
 
   return `${state}. Idle for ${idleFor} min. Process ${host.pid || 'unknown'}. Change the time with /idle-close <minutes>.`
 }
@@ -240,9 +347,13 @@ export const register: Register = on => {
   })
 
   on('classic.Stop', async ($, e, next) => {
+    const tasks = e.background_tasks ?? []
+    const commands = tasks.filter(task => task.type === 'shell').length
+
     await notePendingWork(
       $,
-      (e.background_tasks?.length ?? 0) + (e.session_crons?.length ?? 0),
+      tasks.length - commands + (e.session_crons?.length ?? 0),
+      commands,
     )
 
     return next(e)
