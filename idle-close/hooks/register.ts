@@ -11,12 +11,12 @@ const USAGE =
 // one session reaches the others at their next check.
 const MINUTES_KEY = 'idleMinutes'
 
-// The desktop app starts each session through its own helper, and starts the
-// session again when a message arrives for it. Only such a session is closed:
-// a terminal session would simply be gone.
-const DESKTOP_PARENT = /\/Claude[^/]*\.app\/Contents\//
+// The desktop app marks the sessions it starts, and starts one again when a
+// message arrives for it. Only such a session is closed: a terminal session
+// would simply be gone.
+const DESKTOP_ENTRYPOINT = 'claude-desktop'
 
-type Host = { pid: string; isDesktop: boolean }
+type Host = { pid: string; isDesktop: boolean; isWindows: boolean }
 
 // Kept in the session's state so a reload of the mod does not forget it.
 const PENDING_WORK = { plugin: 'idle-close', key: 'pendingWork' } as const
@@ -82,28 +82,21 @@ async function notePendingWork(
 
 async function findHost($: EngineInterface): Promise<Host> {
   const pid = (await $.process.hookEnv()).CLAUDE_PID ?? ''
-
-  if (!/^\d+$/.test(pid)) return { pid: '', isDesktop: false }
-
-  const self = await $.process.run(['/bin/ps', '-o', 'ppid=', '-p', pid])
-  const parentPid = self.stdout.trim()
-
-  if (self.exitCode !== 0 || !/^\d+$/.test(parentPid)) {
-    return { pid, isDesktop: false }
-  }
-
-  const parent = await $.process.run([
-    '/bin/ps',
-    '-o',
-    'command=',
-    '-p',
-    parentPid,
-  ])
+  const entrypoint = await $.env.get('CLAUDE_CODE_ENTRYPOINT')
+  const { platform } = await $.session.info()
 
   return {
     pid,
-    isDesktop: parent.exitCode === 0 && DESKTOP_PARENT.test(parent.stdout),
+    isDesktop: /^\d+$/.test(pid) && entrypoint === DESKTOP_ENTRYPOINT,
+    isWindows: platform === 'windows',
   }
+}
+
+// Windows has no signal to ask a process to end, so there it is ended outright.
+function closeCommand(target: Host): string[] {
+  return target.isWindows
+    ? ['taskkill', '/PID', target.pid, '/F']
+    : ['/bin/kill', '-TERM', target.pid]
 }
 
 function isBusy(): boolean {
@@ -136,7 +129,7 @@ async function check($: EngineInterface): Promise<void> {
   if (!(await isIdleLongEnough($))) return
 
   isClosing = true
-  const killed = await $.process.run(['/bin/kill', '-TERM', host.pid])
+  const killed = await $.process.run(closeCommand(host))
 
   if (killed.exitCode !== 0) isClosing = false
 }

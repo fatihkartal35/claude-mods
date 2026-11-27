@@ -70,7 +70,7 @@ Claude Desktop, açık her oturum için bir süreci çalışır halde tutar; iş
 
 ### Install / Kurulum
 
-macOS only. Tested on Claude Code 2.1.330; older versions may not load it. / Yalnızca macOS. Claude Code 2.1.330 ile denendi; eski sürümlerde yüklenmeyebilir.
+Works on macOS and Windows. Tested on Claude Code 2.1.330; older versions may not load it. / macOS ve Windows'ta çalışır. Claude Code 2.1.330 ile denendi; eski sürümlerde yüklenmeyebilir.
 
 In a Claude Code terminal session:
 
@@ -97,7 +97,7 @@ The default is 30 minutes. The time is saved for every session: other open sessi
 
 ### Good to know / Bilmekte fayda var
 
-- It sends no messages and makes no model calls: it only counts the session's own idle time and sends its own process a `SIGTERM`.
+- It sends no messages and makes no model calls: it only counts the session's own idle time and ends its own process (`SIGTERM` on macOS, `taskkill` on Windows).
 - The check runs once a minute, so a session closes up to a minute after its time is up.
 - Closing the process disconnects that session's Remote Control until it starts again.
 - Dev servers the app's preview started (vite, next, expo …) are not children of the session and keep running.

@@ -2,9 +2,9 @@ import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 
 const MINUTE = 60_000
-const DESKTOP =
-  '/Applications/Claude.app/Contents/Helpers/disclaimer --pgroup -- claude\n'
-const TERMINAL = '-zsh\n'
+// How the session was started: by the desktop app, or from a terminal.
+const DESKTOP = { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop' }
+const TERMINAL = { CLAUDE_CODE_ENTRYPOINT: 'cli' }
 
 const ran = (stdout: string) => ({
   exitCode: 0,
@@ -14,10 +14,15 @@ const ran = (stdout: string) => ({
   isStderrTruncated: false,
 })
 
-// Stands for the host: the session's pid, its parent's command line, and a
-// record of every kill the mod asked for.
-const world = (on: On, parentCommand: string) => {
+// Stands for the host: the session's pid, how it was started, and a record of
+// every command the mod ran to close it.
+const world = (on: On, variables: Readonly<Record<string, string>>) => {
   const kills: string[] = []
+
+  mock.env(on, variables)
+  on('session.info', () => ({
+    value: { transcriptPath: '', platform: 'macos', isHosted: false },
+  }))
 
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
@@ -25,13 +30,9 @@ const world = (on: On, parentCommand: string) => {
   on('turn.complete', (_, e) => ({ text: e.answer }))
   on('process.hookEnv', () => ({ value: { CLAUDE_PID: '4242' } }))
   on('process.run', (_, e) => {
-    if (e.argv[0] === '/bin/kill') {
-      kills.push(e.argv.join(' '))
+    kills.push(e.argv.join(' '))
 
-      return { value: ran('') }
-    }
-
-    return { value: ran(e.argv.includes('ppid=') ? ' 4241\n' : parentCommand) }
+    return { value: ran('') }
   })
 
   return kills

@@ -1,6 +1,6 @@
 {
   "name": "idle-close",
-  "version": "0.2.0",
-  "description": "Closes a desktop-app session's process after it has been idle for a while (30 minutes, or what /idle-close <minutes> set), to free its memory. The session stays in the sidebar and restarts when you message it.",
+  "version": "0.3.0",
+  "description": "Closes a Claude Desktop session's process after it has been idle for a while (30 minutes, or what /idle-close <minutes> set), to free its memory. The session stays in the sidebar and restarts when you message it.",
   "types": "./types/index.d.ts"
 }
