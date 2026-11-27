@@ -61,3 +61,43 @@ One Haiku call per prompt at low effort (≈ $0.0001–0.0002, ~1 s); only when 
 ### Customize / Özelleştir
 
 Edit `RULES` in `auto-model-detector/hooks/register.ts`, then run `/reload-plugins`.
+
+## idle-close
+
+Claude Desktop keeps a process alive for every open session, even one you finished with hours ago. This mod closes a session's process once it has been idle for a while, which frees its memory (roughly 150–400 MB each). The session is **not archived**: it stays in the sidebar with its history, and starts again by itself when you send it a message.
+
+Claude Desktop, açık her oturum için bir süreci çalışır halde tutar; işin saatler önce bitmiş olsa bile. Bu mod, oturum bir süre boşta kalınca sürecini kapatır ve belleğini boşaltır (oturum başına kabaca 150–400 MB). Oturum **arşivlenmez**: geçmişiyle birlikte kenar çubuğunda kalır ve mesaj yazınca kendiliğinden yeniden açılır.
+
+### Install / Kurulum
+
+macOS only. Tested on Claude Code 2.1.330; older versions may not load it. / Yalnızca macOS. Claude Code 2.1.330 ile denendi; eski sürümlerde yüklenmeyebilir.
+
+In a Claude Code terminal session:
+
+```
+/plugin install idle-close --marketplace fatihkartal35/claude-mods
+```
+
+Installed at the user scope, it loads in Claude Desktop's Code tab. Sessions that were already open pick it up when they next start; restart the app to apply it to all of them.
+
+### Commands / Komutlar
+
+| Command | |
+|---|---|
+| `/idle-close` | show the state and how long the session has been idle / durumu ve boşta kalma süresini göster |
+| `/idle-close 15` | close sessions after 15 idle minutes (1–1440) / oturumları 15 dakika boşta kalınca kapat |
+
+The default is 30 minutes. The time is saved for every session: other open sessions follow within a minute.
+
+### When it does not close / Ne zaman kapatmaz
+
+- While a turn is running. / Bir tur çalışırken.
+- While the session has background tasks or scheduled wakeups. / Arka plan görevi ya da zamanlanmış uyandırma varken.
+- In sessions the desktop app did not start (a terminal session would simply be gone). / Masaüstü uygulamasının başlatmadığı oturumlarda.
+
+### Good to know / Bilmekte fayda var
+
+- It sends no messages and makes no model calls: it only counts the session's own idle time and sends its own process a `SIGTERM`.
+- The check runs once a minute, so a session closes up to a minute after its time is up.
+- Closing the process disconnects that session's Remote Control until it starts again.
+- Dev servers the app's preview started (vite, next, expo …) are not children of the session and keep running.

@@ -1,12 +1,21 @@
 {
   "name": "fatihkartal35",
-  "owner": { "name": "Fatih Kartal" },
-  "metadata": { "description": "Claude Code mods by Fatih Kartal" },
+  "owner": {
+    "name": "Fatih Kartal"
+  },
+  "metadata": {
+    "description": "Claude Code mods by Fatih Kartal"
+  },
   "plugins": [
     {
       "name": "auto-model-detector",
       "source": "./auto-model-detector",
       "description": "On Haiku, classifies each prompt and routes the turn to the right model and effort level."
+    },
+    {
+      "name": "idle-close",
+      "source": "./idle-close",
+      "description": "Closes an idle Claude Desktop session's process after 30 minutes (or what /idle-close <minutes> set) to free memory; the session restarts when you message it."
     }
   ]
 }
